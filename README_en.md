@@ -75,8 +75,8 @@ python -m gjq_runtime_mcp_server
 
 5. Verify in Cursor
 
-- Restart Cursor.
-- Go to `Cursor Settings → Tools & MCPs → Installed MCP Servers`.
+- Close Cursor Completly and Restart.
+- Click `Ctrl + Shift + P` and go to `Open Customize → MCPs`.
 - Confirm `gjq-runtime` is listed, turn on the switch, and check that a green dot is shown.
 
 ## MCP tools
