@@ -20,6 +20,9 @@ env/
 .mypy_cache/
 .ruff_cache/
 
+# Local tests (kept on disk, excluded from commits)
+tests/
+
 # IDE
 .idea/
 .vscode/

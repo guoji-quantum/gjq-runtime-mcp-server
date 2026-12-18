@@ -1,6 +1,5 @@
 """GJQ Runtime MCP Server package."""
 
-from .server import mcp, run
+from .server import __version__, mcp, run
 
-__all__ = ["mcp", "run"]
-__version__ = "0.1.0"
+__all__ = ["__version__", "mcp", "run"]

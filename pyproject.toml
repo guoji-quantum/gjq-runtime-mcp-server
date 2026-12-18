@@ -1,14 +1,14 @@
 [build-system]
-requires = ["setuptools>=68.0", "wheel"]
+requires = ["setuptools>=77.0", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "gjq-runtime-mcp-server"
-version = "0.1.0"
-description = "Model Context Protocol (MCP) server for the GuoJi / CETC-ICQ Quantum Cloud Platform, built on gjq-client."
+version = "0.2.0"
+description = "Model Context Protocol (MCP) server for the GuoJi / CETC-ICQ Quantum Cloud Platform, built on gjq-client 0.2.4."
 readme = "README.md"
-license = { text = "Apache-2.0" }
-requires-python = ">=3.10"
+license = "Apache-2.0"
+requires-python = ">=3.12"
 
 authors = [
     { name = "GJQ Cloud Team" },
@@ -18,25 +18,26 @@ classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
     "Intended Audience :: Developers",
-    "License :: OSI Approved :: Apache Software License",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
-    "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Topic :: Scientific/Engineering",
 ]
 
 dependencies = [
     "fastmcp>=2.0.0,<4",
-    # gjq-client: this server relies on a few SDK internals (see runtime.py),
-    # so it is pinned with a tight upper bound; re-verify on every bump.
-    "gjq-client>=0.1.2,<0.2",
-    "qiskit>=2.0.0,<3",
+    # gjq-client 0.2.4+: relies on public APIs plus minimal isolated fallbacks
+    # (job._job_id, untracked task_log / close_session). Re-verify on minor bumps.
+    "gjq-client>=0.2.4,<0.3",
+    "qiskit>=2.3.0,<3",
     "python-dotenv>=1.0.0",
 ]
 
 [project.optional-dependencies]
+aer = [
+    "gjq-client[aer]",
+]
 test = [
     "pytest>=8.0.0",
     "pytest-asyncio>=0.23.0",
@@ -54,4 +55,5 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]

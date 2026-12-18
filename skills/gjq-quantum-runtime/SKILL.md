@@ -1,77 +1,92 @@
 ---
 name: gjq-quantum-runtime
-description: Run quantum circuits on the GuoJi / CETC-ICQ Quantum Cloud Platform through the gjq-runtime MCP server. Use when the user wants to list quantum backends, submit sampling or expectation-estimation jobs, transpile circuits, or poll quantum task status and results via the gjq MCP tools.
+description: Run quantum circuits on the GuoJi / CETC-ICQ Quantum Cloud Platform and offline FAS-LOCAL simulator through the gjq-runtime MCP server (gjq-client 0.2.4). Use when the user wants to list quantum backends, transpile OpenQASM 2.0 circuits, run local or cloud sampling/estimation jobs, manage Sessions, or inspect job status and results via gjq MCP tools.
 ---
 
-# GJQ Quantum Runtime
+# GJQ Quantum Runtime (v0.2.0 / gjq-client 0.2.4)
 
-Drive the GuoJi / CETC-ICQ Quantum Cloud Platform via the `gjq-runtime` MCP server. The server wraps the `gjq-client` Qiskit SDK and exposes account, device, compute, and task-management tools.
+Drive the GuoJi / CETC-ICQ Quantum Cloud Platform and offline `FAS-LOCAL` simulator via the `gjq-runtime` MCP server.
 
-## When to use
+## Quick Decision Rules
 
-- Listing available quantum backends / picking the least busy one.
-- Submitting a circuit for sampling (measurement counts) or estimation (expectation value of an observable).
-- Checking task status and retrieving results.
+1. **All circuits use OpenQASM 2.0** (parameter name: `qasm2`).
+2. **Every tool returns `{"ok": true | false, ...}`**.
+   - On `get_account_info()`, `ok: true` means the lookup succeeded — always check `account.configured` to know whether a cloud API key is configured. If not, direct the user to `account.api_key_url` (`https://www.tiangongqs.com/cloud/circuit`) and `configure_account`, or run offline on `FAS-LOCAL`.
+3. **Prototype locally first with `FAS-LOCAL`** (<= 20 qubits, 1..100000 shots):
+   - Works completely offline with **no API key** and consumes **zero cloud quota**.
+   - Completes synchronously and returns `result.counts` + `result.seed` immediately.
+   - Pass `local_seed` for deterministic replay; `local_engine` can be `"auto"`, `"aer"` (requires `gjq-client[aer]`), or `"statevector"`. Do **not** pass `local_seed` or `local_engine` to cloud backends.
+4. **Use `transpile_circuit` before submitting to real hardware** (`Guoji04`, `Guoji08`, `Baihua`) to inspect depth, gate counts, and final qubit layout without spending cloud quota.
+5. **Read `gjq://guide`** whenever you need exact MPS presets, expert bounds, or backend constraints.
 
-## Tool map
+## Tool Map (13 tools)
 
-| Goal | Tool |
-|------|------|
-| Configure account | `setup_gjq_account_tool(api_key, channel="gjq_cloud")` |
-| Check account | `active_account_info_tool()` |
-| List devices | `list_backends_tool()` |
-| Least busy device | `least_busy_tool()` |
-| Device config / calibration | `get_backend_configuration_tool(name)` / `get_backend_properties_tool(name)` |
-| Submit sampling | `sample_tool(qasm, backend_name, shots=1024)` |
-| Submit estimation | `estimate_tool(qasm, backend_name, observable, shots=1024)` |
-| Poll status | `get_task_status_tool(task_id)` |
-| Get result | `get_task_result_tool(task_id, observable=None)` |
-| Log / detail / list | `get_task_log_tool` / `get_task_detail_tool` / `list_my_tasks_tool` |
+| Category | Tools |
+|----------|-------|
+| Account & Runtime | `configure_account`, `get_account_info` |
+| Backends & Transpile | `list_backends`, `get_backend_info`, `transpile_circuit` |
+| Execution | `run_sampler`, `run_estimator` |
+| Jobs | `list_jobs`, `get_job` |
+| Sessions | `list_sessions`, `create_session`, `get_session`, `close_session` |
 
-Every tool returns `{"status": "success" | "error", ...}`. On error, read `error` / `error_type`.
+## Backend Rules (gjq-client 0.2.4)
 
-## Workflow
+- **`FAS-LOCAL`** (offline CPU statevector):
+  - `<= 20` qubits, `1..100000` shots; requires measurements; rejects `reset`, post-measurement operations, `ControlFlowOp`, Sessions, `simulator_config`, and `amplitude_index`.
+  - Estimator accepts non-identity I/Z observables as Pauli strings (`"ZZ"`) or `[pauli, coeff]` pair lists (rejects X/Y, pure `"II"`, and named observable lists).
+- **`FAS-CPU` / `FAS-GPU`** (cloud full-amplitude simulators):
+  - Require measurements; Estimator supports non-identity I/Z observables only.
+- **`SAS-CPU` / `SAS-GPU`** (single-amplitude simulators):
+  - Require single-element `amplitude_index`, e.g. `[0]` (`0 <= index < 2**num_qubits`).
+- **`MPS`** (cloud Matrix Product State simulator, `2..1000` qubits):
+  - Requires `simulator_config`, e.g. `{"preset": "fast", "runtime": {"num_gpus": 1}}` (presets: `fast`, `balanced`, `accurate`, `expert`).
+  - `expert` mode enforces `mps.max_bond_dimension` in `[2, 1024]`, `runtime.num_gpus` in `[1, 2]`, `dtype` in `["complex64", "complex128"]`, `svd.algorithm` in `["gesvd", "gesvdp", "gesvdj"]`.
+  - Sampler requires positive `shots` and returns integer `counts` plus `probabilities`.
+  - Estimator supports **`shots=0`** (exact expectation), circuits **without** `measure`, multi-qubit X/Y/Z Pauli sums, identity terms, and named observable lists.
+- **`Guoji04` / `Guoji08`** (superconducting QPUs):
+  - Estimator supports positive `shots`, multi-qubit X/Y/Z Pauli sums, identity terms, and named observable lists, and automatically normalizes terminal measurements.
+- **`Baihua`** (superconducting QPU):
+  - Transpile before submission (`transpile=True` default); Estimator supports I/Z observables.
 
-```
-- [ ] 1. Ensure account configured (active_account_info_tool; setup if needed)
-- [ ] 2. Pick a backend (list_backends_tool or least_busy_tool)
-- [ ] 3. Provide the circuit as an OpenQASM 2.0 string (must include measurements for sampling)
-- [ ] 4. Submit (sample_tool / estimate_tool) -> capture task_id
-- [ ] 5. Poll get_task_status_tool until "DONE"
-- [ ] 6. Fetch get_task_result_tool(task_id)
-```
+## Observable Formats (`run_estimator`)
 
-Status values: `INITIALIZING`, `QUEUED`, `RUNNING`, `DONE`, `ERROR`, `CANCELLED`.
+1. **Pauli string**: `"ZZ"`
+2. **Pauli-coefficient pair list**: `[["ZZ", 0.5], ["XI", 0.8]]` (submitted as one aggregate Hamiltonian named `"observable"` on `MPS`/`Guoji04`/`Guoji08`)
+3. **Named observable list** (`MPS`, `Guoji04`, `Guoji08` only):
+   ```json
+   [
+     {
+       "name": "energy",
+       "terms": [
+         {"coeff": 0.5, "pauli": "ZZ", "qubits": [0, 1]},
+         {"coeff": 0.8, "pauli": "X", "qubits": [1]}
+       ]
+     }
+   ]
+   ```
 
-## Conventions
+## Workflows
 
-- **Circuit input**: OpenQASM 2.0 string (OpenQASM 3 works only if `qiskit_qasm3_import` is installed). Include `measure` for sampling. `transpile=True` (default) transpiles for the target backend; set `optimization_level` 0-3.
-- **Observable** (estimation): list of `[pauli_string, coefficient]`, e.g. `[["ZZ", 1.0], ["XX", 0.5]]`. Pass the same observable to `get_task_result_tool` to read expectation values (`result.evs`).
-- **Simulators**: `FAS-CPU` (full-state) and `SAS-CPU`. `SAS-CPU` requires `amplitude_index` (e.g. `[0]`).
-- **Polling is explicit**: result/status tools never block. Poll at a reasonable cadence (a few seconds), do not tight-loop.
+### Offline Bell State on `FAS-LOCAL`
+1. `run_sampler(qasm2=..., backend_name="FAS-LOCAL", shots=1024, local_seed=42)` -> returns `job_id`, `job_status: "DONE"`, and `result.counts` + `result.seed` immediately.
+2. Call `get_job(job_id, include_log=True)` to inspect the engine (`qiskit-aer` or `StatevectorSampler`) and seed.
 
-## Safety limits
+### Cloud Job (Standalone or Wait)
+1. Check `get_account_info()` and `list_backends(least_busy_first=True)` (with optional `min_qubits`, `simulator`, `session_capable`).
+2. Inspect details via `get_backend_info(backend_name, include_properties=True)` if needed.
+3. Submit with `run_sampler(...)` or `run_estimator(...)`:
+   - For fast simulators (`FAS-CPU`, `MPS`), pass `wait=True, wait_timeout=60` to retrieve decoded results in one call.
+   - For queued QPUs, keep `wait=False` (default), capture `job_id`, and poll with `get_job(job_id, include_result=False)` (or `include_result=True` to get results as soon as `DONE`).
+   - If `wait=True` times out, the response includes `job_id` and `timed_out=True` — reuse the same `job_id` rather than resubmitting.
 
-The server enforces guards (configurable via env): `GJQ_MAX_SHOTS` (default 100000) and `GJQ_MAX_SUBMISSIONS_PER_SESSION` (default 20). Do not loop-submit jobs; reuse a `task_id` for status/result instead of resubmitting.
+### Exclusive Cloud Session
+1. Find eligible backends via `list_backends(session_capable=True)`.
+2. `create_session(backend_name="MPS", max_time_seconds=1800)` -> capture `session_id`.
+3. Submit jobs with `run_sampler(qasm2=..., session_id=session_id, ...)` or `run_estimator(..., session_id=session_id, ...)`.
+4. Inspect with `get_session(session_id, include_jobs=True)` and query any individual job via `get_job(job_id)`.
+5. Always call `close_session(session_id)` when finished (stops new jobs, cancels queued jobs, lets running jobs finish).
 
-## Example: Bell state on FAS-CPU
+## Resources
 
-1. `list_backends_tool()` -> confirm `FAS-CPU` is available.
-2. `sample_tool(qasm=..., backend_name="FAS-CPU", shots=1024)` with:
-
-```
-OPENQASM 2.0;
-include "qelib1.inc";
-qreg q[2];
-creg c[2];
-h q[0];
-cx q[0],q[1];
-measure q[0] -> c[0];
-measure q[1] -> c[1];
-```
-
-3. Capture `task_id` from the response.
-4. `get_task_status_tool(task_id)` until `"DONE"`.
-5. `get_task_result_tool(task_id)` -> `result.counts` ~ `{"00": ~512, "11": ~512}`.
-
-Ready-made circuits are available as MCP resources: `circuits://bell-state`, `circuits://ghz-state`, `circuits://superposition`, `circuits://random`.
+- `gjq://guide`, `circuits://list`
+- `circuits://bell-state`, `circuits://bell-state-no-measure`, `circuits://ghz-state`, `circuits://superposition`, `circuits://random`, `circuits://mps-ghz-10`

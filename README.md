@@ -1,139 +1,386 @@
-# GJQ-Runtime-MCP-Server
+# GJQ Runtime MCP Server
 
-一个[Model Context Protocol](https://modelcontextprotocol.io)（MCP）服务器，让AI助手通过[`gjq-client`](https://pypi.org/project/gjq-client/)Python SDK与[国基量子计算云平台](https://tiangongqs.com/)交互。
+[![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
+[![FastMCP](https://img.shields.io/badge/FastMCP-2.0--3.x-6E40C9)](https://gofastmcp.com/)
+[![gjq-client 0.2.4+](https://img.shields.io/badge/gjq--client-0.2.4%2B-0A7EA4)](https://pypi.org/project/gjq-client/)
+[![License Apache 2.0](https://img.shields.io/badge/License-Apache--2.0-green)](https://www.apache.org/licenses/LICENSE-2.0)
 
-<img src="docs/brief.png" alt="brief" width="800">
+一个基于模型上下文协议（MCP）的服务器，把你的 AI 助手连接到[国基量子计算云平台](https://www.tiangongqs.com/)与本地量子模拟器。配置完成后，你可以直接用自然语言让 AI 查看可用量子设备、运行量子线路、查看计算结果并管理作业。
 
-## 功能
+<img src="docs/brief.png" alt="GJQ Runtime MCP Server 概览" width="800">
 
-- **账号管理**：配置并查看云平台凭据
-- **设备管理**：列出后端、查询配置/校准信息、获取最空闲后端
-- **计算任务**：从OpenQASM提交采样（sampling）与期望估计（estimation）任务
-- **任务管理**：轮询状态、获取结果/日志/详情、列出任务
-- **示例电路**：Bell/GHZ/叠加/随机，以MCP资源形式提供
+---
 
-### 功能展示
+## 功能特性
 
-<img src="docs/sample1.png" alt="sample1" width="320">
-<img src="docs/sample2.png" alt="sample2" width="320">
-<img src="docs/sample3.png" alt="sample3" width="320">
+- **量子设备访问** — 查看和筛选可用的量子计算机与云端模拟器
+- **离线本地运行** — 内置本地模拟器 `FAS-LOCAL`，无需账号和网络即可快速试跑
+- **线路预检查与转译** — 提交前先适配目标设备，提前查看线路规模
+- **线路采样** — 执行量子线路并获取测量统计结果
+- **期望值估计** — 计算指定观测量的期望值
+- **作业管理** — 列出、等待和查看作业的状态、结果、日志与详情
+- **独占会话（Session）** — 在支持的云端设备上创建独占会话，集中运行一组相关作业
 
+### 支持的客户端
 
-## 安装与启动（以Cursor为例）
+Codex、Cursor、Claude（Claude Desktop / Claude Code）、Antigravity、WorkBuddy — 详见下方[配置说明](#3-连接-ai-客户端)。
 
-1. 克隆仓库并创建虚拟环境
+---
+
+## 环境要求
+
+| 要求 | 说明 |
+|------|------|
+| **Python** | 3.12 及以上版本 |
+| **国基量子云账号** | 可选；仅使用云端设备时需要，前往[国基量子云平台](https://www.tiangongqs.com/cloud/circuit)获取 API Key |
+
+> 如果只是想先体验或在本地运行小规模线路，无需注册账号，直接使用内置的 `FAS-LOCAL` 即可。
+
+---
+
+## 安装与配置
+
+### 1. 安装项目
+
+在终端中依次执行以下命令，创建独立的 Python 环境并安装依赖：
 
 ```bash
 git clone <this-repo>
 cd gjq-runtime-mcp-server
 python -m venv .venv
+```
 
-# Windows
-.\.venv\Scripts\activate
-# Linux/macOS
+激活虚拟环境并安装：
+
+```bash
+# Windows (PowerShell)
+.\.venv\Scripts\Activate.ps1
+
+# macOS / Linux
 source .venv/bin/activate
 
 pip install -e .
 ```
 
-2. `.env.example`重命名为`.env`，进入设置 `GJQ_API_KEY=你的_api_key`。（API key 从 <https://www.tiangongqs.com/cloud> 获取）
+> 可选：如果经常在本地运行较复杂的线路，可执行 `pip install -e ".[aer]"` 安装本地加速引擎。
 
-3. 本地启动 MCP Server（先验证可运行）
+安装完成后，可运行 `python -m gjq_runtime_mcp_server` 检查是否能正常启动，看到启动提示后按 `Ctrl + C` 退出即可。
 
-```bash
-python -m gjq_runtime_mcp_server
-```
+---
 
-4. 在项目根目录创建 `.cursor/mcp.json`
+### 2. 准备 API Key（使用云端时需要）
 
-```json
-# Windows(该行去除)
-{
-  "mcpServers": {
-    "gjq-runtime": {
-      "command": ".venv\\Scripts\\python.exe",
-      "args": ["-m", "gjq_runtime_mcp_server"],
-      "cwd": "/path/to/gjq-runtime-mcp-server",
-      "env": { "GJQ_API_KEY": "你的_api_key" }
-    }
-  }
-}
+1. 打开[国基量子云平台](https://www.tiangongqs.com/cloud/circuit)并复制你的 API Key。
+2. 你可以任选以下三种方式之一填入：
+   - **推荐方式**：填在下文客户端配置的 `GJQ_API_KEY` 中。
+   - **本地文件**：将 `.env.example` 复制为 `.env`，填入 `GJQ_API_KEY=你的_api_key`。
+   - **对话配置（不推荐）**：先完成客户端连接，之后在对话中告诉 AI 帮你配置账号即可，例如：
+     > “帮我配置国基量子云账号，API Key 是 `你的_api_key`。”
+---
 
-# Linux/macOS(该行去除)
-{
-  "mcpServers": {
-    "gjq-runtime": {
-      "command": ".venv/bin/python",
-      "args": ["-m", "gjq_runtime_mcp_server"],
-      "cwd": "/path/to/gjq-runtime-mcp-server",
-      "env": { "GJQ_API_KEY": "你的_api_key" }
-    }
-  }
-}
-```
+### 3. 连接 AI 客户端
 
-5. 在 Cursor 中验证
+点击展开你正在使用的客户端，按步骤完成配置即可。
 
-- 彻底退出 Cursor 进程再次打开。
-- 使用 `Ctrl + Shift + P` 打开 `Open Customize`，选择 `MCPs` 标签。
-- 确认有 `gjq-runtime`，打开开关，并检查显示小绿点。
+> **通用提示**
+> - 请将示例中的路径占位符替换为你电脑上该项目的**实际完整路径**（例如 Windows `D:\\projects\\gjq-runtime-mcp-server`，macOS / Linux `/Users/you/projects/gjq-runtime-mcp-server`）。
+> - 在 Windows 的 JSON / TOML 配置文件中，路径请使用**双反斜杠 `\\`**；macOS / Linux 使用**正斜杠 `/`**。
+> - 仅离线使用时，可删掉示例中的 `GJQ_API_KEY` 一行。
 
-## MCP 工具
+<details>
+<summary><strong>Codex</strong></summary>
 
-- 账号：`setup_gjq_account_tool`、`active_account_info_tool`
-- 设备：`list_backends_tool`、`get_backend_configuration_tool`、`get_backend_properties_tool`、`least_busy_tool`
-- 计算：`sample_tool`、`estimate_tool`
-- 任务：`get_task_status_tool`、`get_task_result_tool`、`get_task_log_tool`、`get_task_detail_tool`、`list_my_tasks_tool`
+1. 打开或新建配置文件：
+   - **Windows**：`%USERPROFILE%\.codex\config.toml`
+   - **macOS / Linux**：`~/.codex/config.toml`
+2. 粘贴以下配置（注意使用 TOML 格式，表名为 `mcp_servers`）：
 
-所有工具返回 `{"status": "success" | "error", ...}`。
+   **Windows**
+   ```toml
+   [mcp_servers.gjq-runtime]
+   command = "你的gjq-runtime-mcp-server文件夹路径使用双反斜杠\\.venv\\Scripts\\python.exe"
+   args = ["-m", "gjq_runtime_mcp_server"]
+   cwd = "你的gjq-runtime-mcp-server文件夹路径使用双反斜杠"
 
-> 提交电路时 OpenQASM 2.0 开箱即用；如需提交 OpenQASM 3 电路，请额外安装解析库：
-> `pip install qiskit_qasm3_import`。
+   [mcp_servers.gjq-runtime.env]
+   GJQ_API_KEY = "你的_api_key"
+   ```
 
-## MCP 资源
+   **macOS / Linux**
+   ```toml
+   [mcp_servers.gjq-runtime]
+   command = "你的gjq-runtime-mcp-server文件夹路径使用正斜杠/.venv/bin/python"
+   args = ["-m", "gjq_runtime_mcp_server"]
+   cwd = "你的gjq-runtime-mcp-server文件夹路径使用正斜杠"
 
-`gjq://status`、`circuits://bell-state`、`circuits://ghz-state`、`circuits://superposition`、`circuits://random`
+   [mcp_servers.gjq-runtime.env]
+   GJQ_API_KEY = "你的_api_key"
+   ```
+3. 保存文件并重启 Codex（或新建对话），即可生效。
 
-## 其他 MCP 客户端配置
+</details>
 
-上面的 JSON 适用于 Cursor、Claude Desktop 等基于 JSON 配置的客户端。
+<details>
+<summary><strong>Cursor</strong></summary>
 
-| 客户端 | 配置文件 |
-|--------|----------|
-| Cursor | `.cursor/mcp.json`（项目根目录） |
-| Claude Desktop | macOS：`~/Library/Application Support/Claude/claude_desktop_config.json` |
-| Codex | `~/.codex/config.toml`（TOML 格式，见下） |
+1. 打开或新建配置文件：
+   - **仅当前项目**：项目根目录下的 `.cursor/mcp.json`
+   - **所有项目通用**：`~/.cursor/mcp.json`（Windows 为 `%USERPROFILE%\.cursor\mcp.json`）
+2. 粘贴以下配置：
 
-Codex 使用 TOML 而非 JSON，在 `~/.codex/config.toml` 中添加如下内容
-（顶层表名必须是 `mcp_servers`）：
+   **Windows**
+   ```json
+   {
+     "mcpServers": {
+       "gjq-runtime": {
+         "command": "你的gjq-runtime-mcp-server文件夹路径使用双反斜杠\\.venv\\Scripts\\python.exe",
+         "args": ["-m", "gjq_runtime_mcp_server"],
+         "cwd": "你的gjq-runtime-mcp-server文件夹路径使用双反斜杠",
+         "env": {
+           "GJQ_API_KEY": "你的_api_key"
+         }
+       }
+     }
+   }
+   ```
 
-```toml
-[mcp_servers.gjq-runtime]
-command = "/path/to/gjq-runtime-mcp-server/.venv/bin/python"
-args = ["-m", "gjq_runtime_mcp_server"]
-cwd = "/path/to/gjq-runtime-mcp-server"
+   **macOS / Linux**
+   ```json
+   {
+     "mcpServers": {
+       "gjq-runtime": {
+         "command": "你的gjq-runtime-mcp-server文件夹路径使用正斜杠/.venv/bin/python",
+         "args": ["-m", "gjq_runtime_mcp_server"],
+         "cwd": "你的gjq-runtime-mcp-server文件夹路径使用正斜杠",
+         "env": {
+           "GJQ_API_KEY": "你的_api_key"
+         }
+       }
+     }
+   }
+   ```
+3. 完全退出并重新打开 Cursor。
+4. 进入 **Settings → MCP**（或按 `Ctrl/Cmd + Shift + P` 打开 `Open Customize` → `MCPs`），确认 `gjq-runtime` 已开启并显示绿点。
 
-[mcp_servers.gjq-runtime.env]
-GJQ_API_KEY = "你的_api_key"
-```
+</details>
 
-## Agent 技能
+<details>
+<summary><strong>Claude（Claude Desktop / Claude Code）</strong></summary>
 
-配套技能位于 [`skills/gjq-quantum-runtime/`](skills/gjq-quantum-runtime/SKILL.md)。
-在 Cursor 中使用时，把该目录复制到 `.cursor/skills/`（项目级）或
-`~/.cursor/skills/`（个人级）。
+#### Claude Desktop
+1. 打开或新建配置文件：
+   - **Windows**：`%APPDATA%\Claude\claude_desktop_config.json`
+   - **macOS**：`~/Library/Application Support/Claude/claude_desktop_config.json`
+2. 粘贴以下配置：
 
-## 安全说明
+   **Windows**
+   ```json
+   {
+     "mcpServers": {
+       "gjq-runtime": {
+         "command": "你的gjq-runtime-mcp-server文件夹路径使用双反斜杠\\.venv\\Scripts\\python.exe",
+         "args": ["-m", "gjq_runtime_mcp_server"],
+         "env": {
+           "GJQ_API_KEY": "你的_api_key"
+         }
+       }
+     }
+   }
+   ```
 
-- API key 以**明文**存储在 `~/.gjq_client/gjq_client_account.json` 以及 MCP 客户端配置的 `env` 中，请当作机密妥善保管，切勿提交 `.env`。
+   **macOS**
+   ```json
+   {
+     "mcpServers": {
+       "gjq-runtime": {
+         "command": "你的gjq-runtime-mcp-server文件夹路径使用正斜杠/.venv/bin/python",
+         "args": ["-m", "gjq_runtime_mcp_server"],
+         "env": {
+           "GJQ_API_KEY": "你的_api_key"
+         }
+       }
+     }
+   }
+   ```
+3. 保存后完全退出并重启 Claude Desktop，在对话输入框的工具列表中即可看到 `gjq-runtime`。
 
-## 开发
+#### Claude Code
+1. 在终端运行以下命令：
 
-```bash
-pip install -e ".[test]"
-pytest
-```
+   **Windows**
+   ```bash
+   claude mcp add gjq-runtime -e GJQ_API_KEY=你的_api_key -- 你的gjq-runtime-mcp-server文件夹路径\.venv\Scripts\python.exe -m gjq_runtime_mcp_server
+   ```
+
+   **macOS / Linux**
+   ```bash
+   claude mcp add gjq-runtime -e GJQ_API_KEY=你的_api_key -- 你的gjq-runtime-mcp-server文件夹路径使用正斜杠/.venv/bin/python -m gjq_runtime_mcp_server
+   ```
+2. 运行 `claude mcp list` 确认已添加成功。
+
+</details>
+
+<details>
+<summary><strong>Antigravity</strong></summary>
+
+1. 打开或新建全局配置文件：
+   - **Windows**：`%USERPROFILE%\.gemini\config\mcp_config.json`
+   - **macOS / Linux**：`~/.gemini/config/mcp_config.json`
+2. 粘贴以下配置：
+
+   **Windows**
+   ```json
+   {
+     "mcpServers": {
+       "gjq-runtime": {
+         "command": "你的gjq-runtime-mcp-server文件夹路径使用双反斜杠\\.venv\\Scripts\\python.exe",
+         "args": ["-m", "gjq_runtime_mcp_server"],
+         "env": {
+           "GJQ_API_KEY": "你的_api_key"
+         }
+       }
+     }
+   }
+   ```
+
+   **macOS / Linux**
+   ```json
+   {
+     "mcpServers": {
+       "gjq-runtime": {
+         "command": "你的gjq-runtime-mcp-server文件夹路径使用正斜杠/.venv/bin/python",
+         "args": ["-m", "gjq_runtime_mcp_server"],
+         "env": {
+           "GJQ_API_KEY": "你的_api_key"
+         }
+       }
+     }
+   }
+   ```
+3. 保存并重新加载 Antigravity，在 **Additional Options (...) → MCP Servers** 中确认 `gjq-runtime` 已连接。
+
+</details>
+
+<details>
+<summary><strong>WorkBuddy</strong></summary>
+
+1. 打开或新建配置文件：
+   - **所有项目通用**：`~/.workbuddy/mcp.json`（Windows 为 `%USERPROFILE%\.workbuddy\mcp.json`）
+   - **仅当前项目**：项目根目录下的 `.workbuddy/mcp.json`
+2. 粘贴以下配置：
+
+   **Windows**
+   ```json
+   {
+     "mcpServers": {
+       "gjq-runtime": {
+         "type": "stdio",
+         "command": "你的gjq-runtime-mcp-server文件夹路径使用双反斜杠\\.venv\\Scripts\\python.exe",
+         "args": ["-m", "gjq_runtime_mcp_server"],
+         "env": {
+           "GJQ_API_KEY": "你的_api_key"
+         }
+       }
+     }
+   }
+   ```
+
+   **macOS / Linux**
+   ```json
+   {
+     "mcpServers": {
+       "gjq-runtime": {
+         "type": "stdio",
+         "command": "你的gjq-runtime-mcp-server文件夹路径使用正斜杠/.venv/bin/python",
+         "args": ["-m", "gjq_runtime_mcp_server"],
+         "env": {
+           "GJQ_API_KEY": "你的_api_key"
+         }
+       }
+     }
+   }
+   ```
+3. 保存后在 WorkBuddy 的 MCP 设置中刷新或重启应用，确认 `gjq-runtime` 显示已连接。
+
+</details>
+
+---
+
+## 开始使用
+
+连接成功后，直接向 AI 助手发送下面任意一句话即可体验：
+
+- **查看可用设备**
+  > “帮我列出当前所有可用的量子设备和模拟器，按空闲程度排一下。”
+
+- **在本地运行第一个贝尔态线路**（无需 API Key）
+  > “用本地模拟器 `FAS-LOCAL` 跑一个贝尔态线路，采样 256 次。”
+  - 预期会得到大约一半 `00`、一半 `11` 的测量结果。
+
+- **在云端运行并查看作业**
+  > “帮我在云端 `FAS-CPU` 上跑一个贝尔态采样，1024 次，跑完把结果和执行日志发给我。”
+
+- **查询某个作业的进度**
+  > “帮我查一下刚才那个作业的状态和结果。”
+
+- **使用独占会话**
+  > “找一个支持 Session 的后端，新建一个 10 分钟的会话，连续提交两个采样作业，跑完后关闭会话。”
+
+> 仓库内置了配套的 Agent 技能说明 [`skills/gjq-quantum-runtime/SKILL.md`](skills/gjq-quantum-runtime/SKILL.md)。如果客户端支持 Skill（如 Cursor、Antigravity 等），把 `skills/gjq-quantum-runtime/` 文件夹复制到对应的 `skills/` 目录即可获得更好的引导效果。
+
+---
+
+## 可用工具与更多选项
+
+日常使用无需记忆工具名，直接向 AI 描述需求即可。如需了解服务器提供的全部能力，可展开下方目录查看。
+
+<details>
+<summary><strong>查看全部工具与内置示例（13 个工具）</strong></summary>
+
+| 分类 | 工具 | 说明 |
+|------|------|------|
+| **账号** | `configure_account` | 配置并保存云平台 API Key |
+| | `get_account_info` | 查看当前账号状态、版本与云端配额 |
+| **设备** | `list_backends` | 列出并筛选可用的量子设备与模拟器 |
+| | `get_backend_info` | 查看单个设备的状态、配置与校准信息 |
+| | `transpile_circuit` | 提交前按目标设备预转译线路 |
+| **计算** | `run_sampler` | 提交采样作业 |
+| | `run_estimator` | 提交期望值估计作业 |
+| **作业** | `list_jobs` | 列出当前账号的云端作业与本地作业 |
+| | `get_job` | 查询作业状态、结果、日志与详情 |
+| **会话** | `list_sessions` | 列出当前待生效或运行中的会话 |
+| | `create_session` | 创建独占会话 |
+| | `get_session` | 查看会话详情及会话内的作业列表 |
+| | `close_session` | 关闭会话 |
+
+此外，服务器还内置了 `gjq://guide`（设备使用说明）以及 6 个开箱即用的示例线路（`bell-state`、`bell-state-no-measure`、`ghz-state`、`superposition`、`random`、`mps-ghz-10`）。
+
+</details>
+
+<details>
+<summary><strong>常用环境变量与安全说明</strong></summary>
+
+| 变量 | 默认值 | 说明 |
+|------|--------|------|
+| `GJQ_API_KEY` | 空 | 云平台 API Key（仅本地运行时可留空） |
+| `GJQ_LOCAL_ENGINE` | `auto` | 本地模拟引擎（`auto` / `aer` / `statevector`） |
+| `GJQ_MAX_SHOTS` | `100000` | 单次作业允许的最大采样次数 |
+| `GJQ_MAX_CLOUD_SUBMISSIONS` | `20` | 单次启动允许提交的云端作业上限（本地运行不计入） |
+| `GJQ_MAX_WAIT_SECONDS` | `300` | 单次等待云端结果的最长时间（秒） |
+
+**安全提醒**：API Key 属于个人凭据，请勿上传或提交 `.env` 文件；在共享环境中建议通过环境变量传入，或在对话配置时选择不写入本地文件。
+
+</details>
+
+---
+
+## 相关链接
+
+- 变更日志：[docs/Changelog v0.2.0.md](docs/Changelog%20v0.2.0.md)
+- 环境变量模板：[.env.example](.env.example)
+- 国基量子云平台：<https://www.tiangongqs.com/cloud/circuit>
+- GJQ-Client使用指南：<https://tiangongqs.com/docs/zh_CN/framework/index.html>
 
 ## 许可证
 
-Apache License 2.0
+本项目基于 [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) 许可。
