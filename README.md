@@ -31,7 +31,7 @@ Codex、Cursor、Claude（Claude Desktop / Claude Code）、Antigravity、WorkBu
 
 - **Python**：3.12 及以上版本
 - **国基量子云平台API KEY**：访问云端设备时需要，前往[国基量子云平台](https://www.tiangongqs.com/cloud/circuit)获取 API Key
-  - 仅本地体验或试跑小规模线路可使用内置 `FAS-LOCAL`，无需API KEY）
+  - 仅本地体验或试跑小规模线路可使用内置 `FAS-LOCAL`，无需API KEY
 
 ---
 
@@ -81,10 +81,9 @@ pip install -e .
 
 ### 3. 连接 AI 客户端
 
-点击展开你正在使用的客户端，按步骤完成配置即可。
+**点击左侧小三角展开**你使用的客户端，按步骤完成配置即可。
 
 > [!TIP]
-> **通用提示**
 > - 请将示例中的路径占位符替换为你电脑上该项目的**实际完整路径**（例如 Windows `D:\\projects\\gjq-runtime-mcp-server`，macOS / Linux `/Users/you/projects/gjq-runtime-mcp-server`）。
 > - 在 Windows 的 JSON / TOML 配置文件中，路径请使用**双反斜杠 `\\`**；macOS / Linux 使用**正斜杠 `/`**。
 
