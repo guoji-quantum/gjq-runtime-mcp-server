@@ -15,7 +15,7 @@
 
 - **量子设备访问** — 查看和筛选可用的量子计算机与云端模拟器
 - **离线本地运行** — 内置本地模拟器 `FAS-LOCAL`，无需账号和网络即可快速试跑
-- **线路预检查与转译** — 提交前先适配目标设备，提前查看线路规模
+- **智能设备推荐** — 提交前按线路规模与实时排队推荐合适的量子设备
 - **线路采样** — 执行量子线路并获取测量统计结果
 - **期望值估计** — 计算指定观测量的期望值
 - **作业管理** — 列出、等待和查看作业的状态、结果、日志与详情
@@ -45,7 +45,7 @@ Codex、Cursor、Claude（Claude Desktop / Claude Code）、Antigravity、WorkBu
 在终端中依次执行以下命令，创建独立的 Python 环境并安装依赖：
 
 ```bash
-git clone <this-repo>
+git clone https://github.com/guoji-quantum/gjq-runtime-mcp-server.git
 cd gjq-runtime-mcp-server
 python -m venv .venv
 ```
@@ -317,6 +317,13 @@ pip install -e .
   > “用本地模拟器 `FAS-LOCAL` 跑一个贝尔态线路，采样 256 次。”
   - 预期会得到大约一半 `00`、一半 `11` 的测量结果。
 
+- **让 AI 帮你选择适合你的线路的量子设备**（只读）
+  > “我有一条 28 比特、包含很多非近邻双比特门的线路，先别提交，帮我看看是否适合在MPS模拟器上跑，在哪个设备跑比较好？”
+  - AI 会根据线路特征，结合设备限制和实时排队给出推荐量子设备与建议参数；如果触发预警或无可用云端设备，会先向你说明原因并等待确认后再提交）。
+  - 也可以带上具体目标提问，例如：
+    - “这条不带测量的线路要做精确期望值估计（`shots=0`，观测量 `XX`），推荐哪个设备和配置？”
+    - “帮我看看这条线路能不能纯离线用本地 `FAS-LOCAL` 跑？”
+
 - **在云端运行并查看作业**
   > “帮我在云端 `FAS-CPU` 上跑一个贝尔态采样，1024 次，跑完把结果和执行日志发给我。”
 
@@ -324,7 +331,7 @@ pip install -e .
   > “帮我查一下刚才那个作业的状态和结果。”
 
 - **使用独占会话**
-  > “找一个支持 Session 的后端，新建一个 10 分钟的会话，连续提交两个采样作业，跑完后关闭会话。”
+  > “找一个支持 Session 的量子设备，新建一个 10 分钟的会话，连续提交两个采样作业，跑完后关闭会话。”
 
 > 仓库内置了配套的 Agent 技能说明 [`skills/gjq-quantum-runtime/SKILL.md`](skills/gjq-quantum-runtime/SKILL.md)。如果客户端支持 Skill（如 Cursor、Antigravity 等），把 `skills/gjq-quantum-runtime/` 文件夹复制到对应的 `skills/` 目录即可获得更好的引导效果。
 
@@ -335,7 +342,7 @@ pip install -e .
 日常使用无需记忆工具名，直接向 AI 描述需求即可。如需了解服务器提供的全部能力，可展开下方目录查看。
 
 <details>
-<summary><strong>查看全部工具与内置示例（13 个工具）</strong></summary>
+<summary><strong>查看全部工具与内置示例（14 个工具）</strong></summary>
 
 | 分类 | 工具 | 说明 |
 |------|------|------|
@@ -343,6 +350,7 @@ pip install -e .
 | | `get_account_info` | 查看当前账号状态、版本与云端配额 |
 | **设备** | `list_backends` | 列出并筛选可用的量子设备与模拟器 |
 | | `get_backend_info` | 查看单个设备的状态、配置与校准信息 |
+| | `recommend_backend` | 按待提交线路估算复杂度、检查MPS预警并推荐合适设备 |
 | | `transpile_circuit` | 提交前按目标设备预转译线路 |
 | **计算** | `run_sampler` | 提交采样作业 |
 | | `run_estimator` | 提交期望值估计作业 |

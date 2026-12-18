@@ -16,15 +16,19 @@ Drive the GuoJi / CETC-ICQ Quantum Cloud Platform and offline `FAS-LOCAL` simula
    - Works completely offline with **no API key** and consumes **zero cloud quota**.
    - Completes synchronously and returns `result.counts` + `result.seed` immediately.
    - Pass `local_seed` for deterministic replay; `local_engine` can be `"auto"`, `"aer"` (requires `gjq-client[aer]`), or `"statevector"`. Do **not** pass `local_seed` or `local_engine` to cloud backends.
-4. **Use `transpile_circuit` before submitting to real hardware** (`Guoji04`, `Guoji08`, `Baihua`) to inspect depth, gate counts, and final qubit layout without spending cloud quota.
-5. **Read `gjq://guide`** whenever you need exact MPS presets, expert bounds, or backend constraints.
+4. **Run `recommend_backend` before submitting unspecified or complex circuits** (especially to `MPS` or cloud backends):
+   - 当用户未指定后端，或准备向云端 / `MPS` 提交较复杂线路时，先调用只读工具 `recommend_backend(qasm2=..., primitive=..., observable=..., shots=..., goal=...)` 获取原始 QASM 估算指标、硬约束过滤结果、MPS 预警与实时排队排序。
+   - 若返回 `needs_user_confirmation: true`（首选为真机、触发 MPS 预警或无可用后端），**先向用户说明原因与备选后端，确认后再调用 `run_sampler` / `run_estimator`**。
+   - 切勿在用户已显式指定 `backend_name` 时静默替换为其他后端。
+5. **Use `transpile_circuit` before submitting to real hardware** (`Guoji04`, `Guoji08`, `Baihua`) to inspect depth, gate counts, and final qubit layout without spending cloud quota.
+6. **Read `gjq://guide`** whenever you need exact MPS presets, expert bounds, MPS workload guardrails, or backend constraints.
 
-## Tool Map (13 tools)
+## Tool Map (14 tools)
 
 | Category | Tools |
 |----------|-------|
 | Account & Runtime | `configure_account`, `get_account_info` |
-| Backends & Transpile | `list_backends`, `get_backend_info`, `transpile_circuit` |
+| Backends & Transpile | `list_backends`, `get_backend_info`, `recommend_backend`, `transpile_circuit` |
 | Execution | `run_sampler`, `run_estimator` |
 | Jobs | `list_jobs`, `get_job` |
 | Sessions | `list_sessions`, `create_session`, `get_session`, `close_session` |

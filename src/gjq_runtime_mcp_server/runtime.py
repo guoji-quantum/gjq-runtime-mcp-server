@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from datetime import date, datetime
 import io
 import os
+import re
 import sys
 import threading
 import time
@@ -32,11 +33,12 @@ from gjq_client.utils.exceptions import (
 )
 from qiskit import QuantumCircuit, qasm2
 
-from . import circuits, config
+from . import circuits, config, recommend
 from .config import API_KEY_URL, GuardError
 from .store import RuntimeStore, TrackedJob, TrackedSession
 
 TERMINAL_JOB_STATUSES = frozenset({"DONE", "ERROR", "CANCELLED"})
+_SAFE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$")
 _POLL_INITIAL_INTERVAL = 0.2
 _POLL_BACKOFF_FACTOR = 2.0
 _POLL_MAX_INTERVAL = 2.0
@@ -253,14 +255,28 @@ def _build_unconfigured_account(error: str | None = None) -> dict[str, Any]:
     return info
 
 
+def _validate_identifier(value: Any, name: str) -> str:
+    """Reject empty strings and URL path/query/traversal characters for REST path segments."""
+    if not isinstance(value, str) or not value.strip():
+        raise GuardError(f"{name} must be a non-empty string.")
+    cleaned = value.strip(" ")
+    if ".." in cleaned or not _SAFE_ID_RE.fullmatch(cleaned):
+        raise GuardError(
+            f"Invalid {name} {cleaned!r}; only letters, digits, '.', '_', and '-' are allowed."
+        )
+    return cleaned
+
+
 def configure_account(
     api_key: str,
     channel: str = "gjq_cloud",
-    base_url: str | None = None,
-    backend_url: str | None = None,
     persist: bool = True,
 ) -> dict[str, Any]:
-    """Authenticate and cache a ``GJQRuntimeService`` with explicit credentials."""
+    """Authenticate and cache a ``GJQRuntimeService`` with explicit credentials.
+
+    Endpoint overrides are read exclusively from trusted environment variables
+    (``GJQ_BASE_URL`` / ``GJQ_BACKEND_URL``), never from tool arguments.
+    """
     global _service, _active_account
 
     if channel not in config.VALID_CLOUD_CHANNELS:
@@ -272,10 +288,8 @@ def configure_account(
         raise GuardError("api_key must be a non-empty string.")
 
     cleaned_key = api_key.strip()
-    cleaned_base = base_url.strip() if isinstance(base_url, str) and base_url.strip() else None
-    cleaned_backend = (
-        backend_url.strip() if isinstance(backend_url, str) and backend_url.strip() else None
-    )
+    cleaned_base = (os.environ.get("GJQ_BASE_URL") or "").strip() or None
+    cleaned_backend = (os.environ.get("GJQ_BACKEND_URL") or "").strip() or None
 
     target_path = config.ACCOUNT_CONFIG_FILE if persist else None
     with _service_lock:
@@ -446,9 +460,7 @@ def _resolve_backend(
     *,
     local_engine: str | None = None,
 ) -> tuple[Any, bool, str | None]:
-    if not isinstance(backend_name, str) or not backend_name.strip():
-        raise GuardError("backend_name must be a non-empty string.")
-    cleaned = backend_name.strip()
+    cleaned = _validate_identifier(backend_name, "backend_name")
     if _is_local_backend_name(cleaned):
         engine = (local_engine or config.default_local_engine()).strip().lower()
         return store.get_local_backend(engine), True, engine
@@ -563,6 +575,85 @@ def backend_info(
     return result
 
 
+def recommend_backend(
+    qasm2_source: str,
+    *,
+    primitive: Literal["sampler", "estimator"] = "sampler",
+    observable: str | list[Any] | None = None,
+    shots: int | None = None,
+    goal: Literal["auto", "fast", "exact", "hardware", "offline"] = "auto",
+    require_session: bool = False,
+    amplitude_index: list[int] | None = None,
+) -> dict[str, Any]:
+    """Recommend suitable backends for an OpenQASM 2.0 circuit without submitting a job."""
+    if primitive not in recommend.VALID_PRIMITIVES:
+        raise GuardError(
+            f"不支持的 primitive={primitive!r}，仅允许 'sampler' 或 'estimator'。"
+            f"Invalid primitive {primitive!r}; must be 'sampler' or 'estimator'."
+        )
+    if goal not in recommend.VALID_GOALS:
+        allowed = sorted(recommend.VALID_GOALS)
+        raise GuardError(
+            f"不支持的 goal={goal!r}，仅允许 {allowed}。"
+            f"Invalid goal {goal!r}; must be one of {allowed}."
+        )
+    if shots is not None:
+        if type(shots) is not int or shots < 0:
+            raise GuardError(
+                f"shots={shots!r} 无效，必须为非负整数（仅 MPS estimator 允许 0）。"
+                f"Invalid shots {shots!r}; must be a non-negative integer (0 is only valid for MPS estimator)."
+            )
+        limit = config.max_shots()
+        if shots > limit:
+            raise GuardError(
+                f"shots={shots} 超过当前服务上限 GJQ_MAX_SHOTS={limit}，请调小 shots 或提高环境变量 GJQ_MAX_SHOTS。"
+                f"shots={shots} exceeds GJQ_MAX_SHOTS={limit}."
+            )
+
+    circuit = circuits.parse_qasm(qasm2_source)
+    metrics = circuits.analyze_circuit(circuit)
+    if metrics["unbound_parameters"]:
+        params = metrics["unbound_parameters"]
+        raise GuardError(
+            f"线路包含未绑定参数 {params}，请先绑定全部参数后再评估或提交。"
+            f"Circuit contains unbound parameters {params}; bind all parameters before evaluating or submitting."
+        )
+    if amplitude_index is not None:
+        num_qubits = metrics["num_qubits"]
+        if (
+            not isinstance(amplitude_index, list)
+            or len(amplitude_index) != 1
+            or type(amplitude_index[0]) is not int
+            or not (0 <= amplitude_index[0] < (1 << num_qubits))
+        ):
+            raise GuardError(
+                f"amplitude_index={amplitude_index!r} 无效，必须为长度为 1 的整数列表且满足 0 <= index < 2**{num_qubits}。"
+                f"Invalid amplitude_index {amplitude_index!r}; must be a single-element int list with 0 <= index < 2**{num_qubits}."
+            )
+
+    parsed_observable = circuits.parse_observable(observable) if (primitive == "estimator" and observable is not None) else None
+
+    if goal == "offline":
+        backends = [_local_backend_summary()]
+        cloud_configured = is_cloud_configured()
+    else:
+        listed = list_backends(include_local=True)
+        backends = listed["backends"]
+        cloud_configured = listed["cloud_configured"]
+
+    return recommend.recommend_backends(
+        metrics,
+        backends,
+        cloud_configured=cloud_configured,
+        primitive=primitive,
+        parsed_observable=parsed_observable,
+        shots=shots,
+        goal=goal,
+        require_session=require_session,
+        amplitude_index=amplitude_index,
+    )
+
+
 def transpile_circuit(
     qasm2_source: str,
     backend_name: str = LOCAL_BACKEND_NAME,
@@ -656,13 +747,11 @@ def list_sessions() -> dict[str, Any]:
 def _resolve_session_backend_name(
     session_id: str, backend_name: str | None
 ) -> tuple[TrackedSession | None, str]:
-    if not isinstance(session_id, str) or not session_id.strip():
-        raise GuardError("session_id must be a non-empty string.")
-    sid = session_id.strip()
+    sid = _validate_identifier(session_id, "session_id")
     tracked = store.get_session(sid)
     if tracked is not None:
         resolved_backend = (
-            backend_name.strip()
+            _validate_identifier(backend_name, "backend_name")
             if isinstance(backend_name, str) and backend_name.strip()
             else tracked.backend_name
         )
@@ -672,7 +761,7 @@ def _resolve_session_backend_name(
             f"Session '{sid}' was not created in this MCP server process; "
             "please also pass backend_name."
         )
-    return None, backend_name.strip()
+    return None, _validate_identifier(backend_name, "backend_name")
 
 
 def get_session(
@@ -783,7 +872,7 @@ def _resolve_execution_target(
     local_seed: int | None,
 ) -> tuple[Any, Session | None, bool, str | None]:
     if session_id is not None and session_id.strip():
-        sid = session_id.strip()
+        sid = _validate_identifier(session_id, "session_id")
         if local_engine is not None or local_seed is not None:
             raise GuardError("local_engine and local_seed cannot be combined with session_id.")
         tracked = store.get_session(sid)
@@ -1138,9 +1227,7 @@ def get_job(
     wait_timeout: float = 30.0,
 ) -> dict[str, Any]:
     """Query a standalone, local, or Session job by ``job_id`` (cloud ``instanceId``)."""
-    if not isinstance(job_id, str) or not job_id.strip():
-        raise GuardError("job_id must be a non-empty string.")
-    jid = job_id.strip()
+    jid = _validate_identifier(job_id, "job_id")
     tracked = store.get_job(jid)
     clamped = _check_wait_timeout(wait_timeout) if wait else wait_timeout
 

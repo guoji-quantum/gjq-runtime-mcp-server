@@ -7,6 +7,7 @@ from math import isfinite
 from typing import Any
 
 from qiskit import QuantumCircuit, qasm2
+from qiskit.circuit import ControlFlowOp
 from qiskit.quantum_info import SparsePauliOp
 
 # ==========================================================================
@@ -157,7 +158,12 @@ def parse_qasm(qasm2_source: str) -> QuantumCircuit:
 
     text = qasm2_source.strip()
     try:
-        return qasm2.loads(text, custom_instructions=qasm2.LEGACY_CUSTOM_INSTRUCTIONS)
+        # Empty include_path blocks reading arbitrary local files while keeping built-in qelib1.inc.
+        return qasm2.loads(
+            text,
+            include_path=(),
+            custom_instructions=qasm2.LEGACY_CUSTOM_INSTRUCTIONS,
+        )
     except Exception as exc:  # noqa: BLE001
         raise ValueError(f"Failed to parse circuit as OpenQASM 2.0: {exc}") from exc
 
@@ -280,3 +286,68 @@ def summarize_circuit(circuit: QuantumCircuit) -> dict[str, Any]:
         if mapping is not None:
             summary["final_index_layout"] = [int(i) for i in mapping]
     return summary
+
+
+_NON_COMPUTE_OPS = frozenset({"measure", "barrier", "delay"})
+
+
+def analyze_circuit(circuit: QuantumCircuit) -> dict[str, Any]:
+    """Return structural and workload metrics from a single pass over ``circuit``.
+
+    shortcut: counts source-circuit instructions rather than compiled MPS steps;
+    switch to a public SDK preflight inspector when exact compiled counts are needed.
+    """
+    qubit_index = {qubit: idx for idx, qubit in enumerate(circuit.qubits)}
+    qubit_layer = [0] * circuit.num_qubits
+    entangling_layers: set[int] = set()
+    measured: set[int] = set()
+
+    gate_count = 0
+    two_qubit_gates = 0
+    three_plus_qubit_gates = 0
+    non_local_gates = 0
+    has_reset = False
+    has_post_measurement_ops = False
+    has_control_flow = False
+
+    for inst in circuit.data:
+        op = inst.operation
+        name = op.name
+        q_indices = [qubit_index[q] for q in inst.qubits]
+        if isinstance(op, ControlFlowOp):
+            has_control_flow = True
+        if name == "measure":
+            measured.update(q_indices)
+            continue
+        if name in _NON_COMPUTE_OPS:
+            continue
+        if name == "reset":
+            has_reset = True
+        if any(idx in measured for idx in q_indices):
+            has_post_measurement_ops = True
+        gate_count += 1
+        if q_indices:
+            layer = max(qubit_layer[idx] for idx in q_indices) + 1
+            for idx in q_indices:
+                qubit_layer[idx] = layer
+            if len(q_indices) >= 2:
+                entangling_layers.add(layer)
+                if len(q_indices) == 2:
+                    two_qubit_gates += 1
+                else:
+                    three_plus_qubit_gates += 1
+                if max(q_indices) - min(q_indices) > 1:
+                    non_local_gates += 1
+
+    return {
+        **summarize_circuit(circuit),
+        "gate_count": gate_count,
+        "two_qubit_gates": two_qubit_gates,
+        "three_plus_qubit_gates": three_plus_qubit_gates,
+        "non_local_gates": non_local_gates,
+        "compute_depth": max(qubit_layer, default=0),
+        "entangling_depth": len(entangling_layers),
+        "has_reset": has_reset,
+        "has_post_measurement_ops": has_post_measurement_ops,
+        "has_control_flow": has_control_flow,
+    }

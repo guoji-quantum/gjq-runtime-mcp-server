@@ -45,7 +45,7 @@ test = [
 
 [project.urls]
 Homepage = "https://www.tiangongqs.com"
-Repository = "https://github.com/guoji-quantum/gjq_client"
+Repository = "https://github.com/guoji-quantum/gjq-runtime-mcp-server"
 
 [project.scripts]
 gjq-runtime-mcp-server = "gjq_runtime_mcp_server.__main__:main"

@@ -8,7 +8,7 @@ event loop is never blocked. Every tool returns a JSON-serializable dict with
 from __future__ import annotations
 
 import asyncio
-from typing import Any
+from typing import Any, Literal
 
 from dotenv import load_dotenv
 from fastmcp import FastMCP
@@ -17,7 +17,7 @@ from gjq_client.local.client import LOCAL_BACKEND_NAME
 from gjq_client.utils.exceptions import APIError, AuthenticationError
 import qiskit
 
-from . import circuits, runtime
+from . import circuits, recommend, runtime
 
 load_dotenv()
 
@@ -27,6 +27,11 @@ _SERVER_INSTRUCTIONS = (
     "MCP server for the GuoJi / CETC-ICQ Quantum Cloud Platform (gjq-client 0.2.4). "
     "All circuits must be valid OpenQASM 2.0 (parameter 'qasm2'). "
     "Every tool returns {'ok': true | false, ...}. "
+    "当用户未指定后端，或准备向云端 / MPS 提交较复杂线路时，请先调用只读工具 recommend_backend 估算指标并检查预警；"
+    "若返回 needs_user_confirmation=true（如首选为真机、触发 MPS 预警或无可用后端），先向用户说明风险与备选后端，确认后再提交。"
+    "When the user does not specify a backend or plans to submit a complex circuit to the cloud/MPS, "
+    "call the read-only recommend_backend tool first; if needs_user_confirmation is true, explain risks "
+    "and alternatives to the user and confirm before submitting. "
     "Use backend_name='FAS-LOCAL' for fast offline statevector simulation (up to 20 qubits, "
     "no API key needed). Call get_account_info to inspect cloud account status, local "
     "simulator capabilities, and cloud quota. Read gjq://guide for MPS presets, "
@@ -73,8 +78,6 @@ def _err(exc: Exception) -> dict[str, Any]:
 async def configure_account(
     api_key: str,
     channel: str = "gjq_cloud",
-    base_url: str | None = None,
-    backend_url: str | None = None,
     persist: bool = True,
 ) -> dict[str, Any]:
     """Configure and authenticate a GuoJi Quantum cloud account.
@@ -86,6 +89,9 @@ async def configure_account(
       permissions to ``~/.gjq_client/gjq_client_account.json``; when False,
       keeps credentials only in server memory for this process.
 
+    Endpoint overrides (``GJQ_BASE_URL`` / ``GJQ_BACKEND_URL``) are only read
+    from the server environment and cannot be altered via tool arguments.
+
     SECURITY: passing ``api_key`` as a tool argument places it in LLM context
     and transport logs. Prefer setting ``GJQ_API_KEY`` in the MCP environment
     when possible.
@@ -95,9 +101,7 @@ async def configure_account(
             runtime.configure_account,
             api_key,
             channel,
-            base_url,
-            backend_url,
-            persist,
+            persist=persist,
         )
         return _ok(account=account)
     except Exception as exc:  # noqa: BLE001
@@ -201,6 +205,42 @@ async def get_backend_info(
 
 
 @mcp.tool(annotations=_READ_ONLY)
+async def recommend_backend(
+    qasm2: str,
+    primitive: Literal["sampler", "estimator"] = "sampler",
+    observable: str | list[Any] | None = None,
+    shots: int | None = None,
+    goal: Literal["auto", "fast", "exact", "hardware", "offline"] = "auto",
+    require_session: bool = False,
+    amplitude_index: list[int] | None = None,
+) -> dict[str, Any]:
+    """根据原始 OpenQASM 2.0 线路估算指标，筛选并推荐合适的执行后端（只读，不提交作业、不消耗云端配额）。
+
+    Estimate circuit metrics from source OpenQASM 2.0, filter by hard backend
+    constraints (including MPS hard blocks), attach MPS pre-flight warnings, and
+    rank eligible backends using live queue depth. Read-only; consumes zero quota.
+
+    注意：所有指标均为转译前估算；若返回 ``needs_user_confirmation=true``（例如首选真机、
+    触发 MPS 预警或无可用后端），请先向用户说明原因与备选方案，确认后再调用
+    ``run_sampler`` 或 ``run_estimator``。
+    """
+    try:
+        result = await _run(
+            runtime.recommend_backend,
+            qasm2,
+            primitive=primitive,
+            observable=observable,
+            shots=shots,
+            goal=goal,
+            require_session=require_session,
+            amplitude_index=amplitude_index,
+        )
+        return _ok(**result)
+    except Exception as exc:  # noqa: BLE001
+        return _err(exc)
+
+
+@mcp.tool(annotations=_READ_ONLY)
 async def transpile_circuit(
     qasm2: str,
     backend_name: str = LOCAL_BACKEND_NAME,
@@ -251,6 +291,11 @@ async def run_sampler(
     wait_timeout: float = 60.0,
 ) -> dict[str, Any]:
     """Run a quantum sampling job from an OpenQASM 2.0 circuit.
+
+    未指定后端或准备提交较大/复杂线路到云端 / MPS 时，建议先调用 ``recommend_backend`` 预检；
+    本工具不会自动替换用户显式指定的 ``backend_name``。
+    Call ``recommend_backend`` first when no backend is specified or the circuit
+    is complex; this tool never overrides an explicit ``backend_name``.
 
     Provide either ``backend_name`` (e.g. ``"FAS-LOCAL"``, ``"FAS-CPU"``, ``"MPS"``,
     ``"Guoji08"``) or ``session_id`` (from ``create_session``).
@@ -310,6 +355,11 @@ async def run_estimator(
     wait_timeout: float = 60.0,
 ) -> dict[str, Any]:
     """Run an expectation-value estimation job from an OpenQASM 2.0 circuit and an observable.
+
+    未指定后端或准备提交较大/复杂线路到云端 / MPS 时，建议先调用 ``recommend_backend`` 预检；
+    本工具不会自动替换用户显式指定的 ``backend_name``。
+    Call ``recommend_backend`` first when no backend is specified or the circuit
+    is complex; this tool never overrides an explicit ``backend_name``.
 
     ``observable`` supports three formats:
     1. Pauli string: ``"ZZ"``
@@ -551,6 +601,31 @@ def platform_guide() -> dict[str, Any]:
                 },
                 "estimator_paulis": ["I", "X", "Y", "Z"],
                 "supports_estimator_named_list": True,
+                "workload_guardrails": {
+                    "note": (
+                        "以下阈值与 gjq-client 0.2.4 submit_payload.py 对齐；recommend_backend 基于原始 QASM 估算，"
+                        "SDK 在提交前按编译后 steps 执行最终校验。"
+                        "Thresholds mirror gjq-client 0.2.4 submit_payload.py; recommend_backend estimates from "
+                        "source QASM while the SDK enforces them on compiled steps before HTTP submission."
+                    ),
+                    "hard_blocks": {
+                        "gate_count_gte": recommend.MPS_GATE_REJECTION,
+                        "post_measurement_ops_on_same_qubit": True,
+                    },
+                    "warnings": {
+                        "gate_count_gte": recommend.MPS_GATE_WARNING,
+                        "wide_circuit": {
+                            "num_qubits_gte": recommend.MPS_WIDE_QUBITS,
+                            "compute_depth_gt": recommend.MPS_RECOMMENDED_DEPTH,
+                        },
+                        "high_entanglement": {
+                            "three_plus_qubit_gates_gte": recommend.MPS_3Q_GATE_WARNING,
+                            "or_entangling_depth_gt": recommend.MPS_ENTANGLING_DEPTH_WARNING,
+                            "and_non_local_gates_gte": recommend.MPS_NON_LOCAL_GATE_WARNING,
+                            "prefer_fas_when_num_qubits_lte": recommend.MPS_FAS_RECOMMEND_MAX_QUBITS,
+                        },
+                    },
+                },
                 "notes": (
                     "Sampler returns integer counts + probabilities. Estimator supports "
                     "shots=0, multi-qubit Pauli sums, and circuits without measurements."
