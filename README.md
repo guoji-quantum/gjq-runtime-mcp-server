@@ -1,3 +1,9 @@
+<p>
+  <a href="https://www.tiangongqs.com/"><img src="docs/logo-guoji-quantum.png" alt="CETC 国基量子" height="40"></a>
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <a href="https://www.tiangongqs.com/cloud/circuit"><img src="docs/logo-quantum-cloud.png" alt="量子计算云平台" height="40"></a>
+</p>
+
 # GJQ Runtime MCP Server
 
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
@@ -361,7 +367,13 @@ pip install -e .
 ```
 
 > [!TIP]
-> 仓库内置了配套的 Agent 技能说明 [`skills/gjq-quantum-runtime/SKILL.md`](skills/gjq-quantum-runtime/SKILL.md)。如果客户端支持 Skill（如 Cursor、Antigravity 等），把 `skills/gjq-quantum-runtime/` 文件夹复制到对应的 `skills/` 目录即可获得更好的引导效果。
+> 配套的 Agent Skill 已独立维护在 [guoji-quantum/skills](https://github.com/guoji-quantum/skills)，可为 AI 提供完整的后端选型、MPS 预警与排障引导。使用 [skills CLI](https://github.com/vercel-labs/skills) 一键安装：
+>
+> ```bash
+> npx skills add guoji-quantum/skills --skill gjq-quantum-runtime
+> ```
+>
+> 也支持作为 `gjq-skills` 插件安装：Claude Code（`/plugin marketplace add guoji-quantum/skills` → `/plugin install gjq-skills@guoji-quantum`）、Codex（`codex plugin marketplace add guoji-quantum/skills` → `codex plugin add gjq-skills@guoji-quantum`）、Antigravity（克隆仓库后执行 `agy plugin install ./gjq-skills` 或直接克隆至 `~/.gemini/config/plugins/gjq-skills`）以及 Cursor，详见 [skills 仓库说明](https://github.com/guoji-quantum/skills)。
 
 ---
 
@@ -414,6 +426,7 @@ pip install -e .
 
 - 变更日志：[docs/Changelog v0.2.0.md](docs/Changelog%20v0.2.0.md)
 - 环境变量模板：[.env.example](.env.example)
+- Agent Skills 仓库：[guoji-quantum/skills](https://github.com/guoji-quantum/skills)
 - 国基量子云平台：<https://www.tiangongqs.com/cloud/circuit>
 - GJQ-Client使用指南：<https://tiangongqs.com/docs/zh_CN/framework/index.html>
 
