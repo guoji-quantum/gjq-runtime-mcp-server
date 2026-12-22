@@ -1,9 +1,3 @@
-<p>
-  <a href="https://www.tiangongqs.com/"><img src="docs/logo-guoji-quantum.png" alt="CETC 国基量子" height="40"></a>
-  &nbsp;&nbsp;&nbsp;&nbsp;
-  <a href="https://www.tiangongqs.com/cloud/circuit"><img src="docs/logo-quantum-cloud.png" alt="量子计算云平台" height="40"></a>
-</p>
-
 # GJQ Runtime MCP Server
 
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-3776AB?logo=python&logoColor=white)](https://www.python.org/)
@@ -433,3 +427,9 @@ pip install -e .
 ## 许可证
 
 本项目基于 [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0) 许可。
+
+<p>
+  <a href="https://www.tiangongqs.com/"><img src="docs/logo-guoji-quantum.png" alt="CETC 国基量子" height="40"></a>
+  &nbsp;&nbsp;&nbsp;&nbsp;
+  <a href="https://www.tiangongqs.com/cloud/circuit"><img src="docs/logo-quantum-cloud.png" alt="量子计算云平台" height="40"></a>
+</p>
